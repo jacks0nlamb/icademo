@@ -9,7 +9,7 @@ from scipy import signal
 
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
-import ica_eeg_pipeline_demo as core
+import ica_demo_core as core
 
 st.set_page_config(page_title="EEG ICA Demo",page_icon="🧠",layout="wide",initial_sidebar_state="collapsed")
 st.markdown("""<style>
@@ -246,14 +246,16 @@ elif step==2:
             high=st.slider("Low-pass · Hz",20,100,80,5,key="f_high")
             notch=st.toggle("50 Hz notch",True,key="f_notch")
             run=st.button("▶ Run preprocessing",type="primary",width="stretch")
-            st.caption("Butterworth · zero phase")
+            st.caption("Smooth frequency-domain response · zero phase")
         if run:
             if high<=low:st.error("Upper cutoff must be higher than lower cutoff.")
             else:
                 x=d["mixed"]["x"];x=x-x.mean(1,keepdims=True)
-                sos=signal.butter(4,[low,high],btype="bandpass",fs=FS,output="sos");xf=signal.sosfiltfilt(sos,x,axis=1)
+                sos=signal.butter(4,[low,high],btype="bandpass",fs=FS,output="sos")
+                xf=signal.sosfiltfilt(sos,x,axis=1)
                 if notch:
-                    b,a=signal.iirnotch(50,30,fs=FS);xf=signal.filtfilt(b,a,xf,axis=1)
+                    b,a=signal.iirnotch(50,30,fs=FS)
+                    xf=signal.filtfilt(b,a,xf,axis=1)
                 d["filtered"]={"x":xf,"low":low,"high":high,"notch":notch};clear_after("filtered")
                 st.rerun()
         with view:

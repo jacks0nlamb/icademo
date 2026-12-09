@@ -1,21 +1,21 @@
-# EEG ICA Interactive Demo — Streamlit on Vercel
+# Original EEG ICA Streamlit app on Vercel
 
-This package deploys the **original Python/Streamlit interface**. It does not replace it with a static HTML recreation. Vercel routes requests to Streamlit's own Starlette ASGI application, including the Streamlit session WebSocket. Vercel documents Python ASGI WebSocket support; WebSockets require Fluid Compute, enabled by default for new projects.
+This package runs the same Python/Streamlit app used locally at `streamlit run app_ica_demo.py`. The Vercel entrypoint exposes Streamlit's Starlette ASGI server, including its session WebSocket. It does not include a prebuilt virtual environment: Vercel installs only the pinned dependencies in `requirements.txt` during build.
 
 ## Deploy
 
-1. Extract this ZIP and import the extracted project root into Vercel.
-2. Framework preset: **Other**. Leave build and output commands empty.
-3. Keep Fluid Compute enabled (required by Vercel WebSockets).
-4. Deploy. The project root must contain `vercel.json`, `requirements.txt`, `app_ica_demo.py`, and `api/index.py`.
+1. Extract the ZIP and import the extracted folder as the Vercel project root.
+2. Select **Other** as the framework; leave the build command empty.
+3. Keep Fluid Compute enabled for WebSocket support.
+4. Deploy. The project root contains `vercel.json`, `requirements.txt`, `app_ica_demo.py`, and `api/index.py`.
 
-Vercel installs the Python dependencies from `requirements.txt`. The API entrypoint imports the same Streamlit app used locally at `streamlit run app_ica_demo.py` and exposes its ASGI routes. `maxDuration` is 300 seconds (the Hobby-plan maximum); a WebSocket is tied to one function instance and closes if that invocation reaches its duration limit.
+The ZIP is source-only. `.vercelignore` explicitly excludes local `venv`, `.venv`, `env`, bytecode, and generated media so a local environment cannot inflate the uploaded bundle. The dependency set omits Matplotlib and uses a small NumPy-only ICA helper; signal filtering and spectrum calculations retain SciPy's implementations.
 
-## Local run (same original app)
+Vercel's Hobby function maximum duration is 300 seconds. WebSocket connections are tied to a function instance and close when that invocation reaches its configured duration.
+
+## Local run
 
 ```bash
 python -m pip install -r requirements.txt
 streamlit run app_ica_demo.py
 ```
-
-The interactive stages and calculations are in `app_ica_demo.py`; numerical helpers are in `ica_eeg_pipeline_demo.py`.
