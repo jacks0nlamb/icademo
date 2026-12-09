@@ -1,24 +1,21 @@
-# EEG Artifact Removal · Interactive ICA Demo
+# EEG ICA Interactive Demo — Streamlit on Vercel
 
-A static, client-side teaching app for Vercel. No build step, Python service, or runtime API is required.
+This package deploys the **original Python/Streamlit interface**. It does not replace it with a static HTML recreation. Vercel routes requests to Streamlit's own Starlette ASGI application, including the Streamlit session WebSocket. Vercel documents Python ASGI WebSocket support; WebSockets require Fluid Compute, enabled by default for new projects.
 
-## Deploy to Vercel
+## Deploy
 
-1. Extract this ZIP.
-2. In Vercel, choose **Add New → Project → Deploy without Git** (or import the extracted folder through Vercel CLI).
-3. Set the project root to this folder. Framework preset: **Other**. Build command: leave empty. Output directory: `.`.
-4. Deploy. The app is served from `index.html`.
+1. Extract this ZIP and import the extracted project root into Vercel.
+2. Framework preset: **Other**. Leave build and output commands empty.
+3. Keep Fluid Compute enabled (required by Vercel WebSockets).
+4. Deploy. The project root must contain `vercel.json`, `requirements.txt`, `app_ica_demo.py`, and `api/index.py`.
 
-With the Vercel CLI, from this directory run:
+Vercel installs the Python dependencies from `requirements.txt`. The API entrypoint imports the same Streamlit app used locally at `streamlit run app_ica_demo.py` and exposes its ASGI routes. `maxDuration` is 300 seconds (the Hobby-plan maximum); a WebSocket is tied to one function instance and closes if that invocation reaches its duration limit.
+
+## Local run (same original app)
 
 ```bash
-vercel deploy --prod
+python -m pip install -r requirements.txt
+streamlit run app_ica_demo.py
 ```
 
-## Use the demo
-
-The top row contains always-visible Back, seven direct page buttons, and Next. On each step, parameters sit beside that operation and do not change the stored signal until its Run button is clicked. Before/after charts are shown on every processing page. ICA exposes one-update and ten-update controls for FastICA and Infomax. The opening page draws four scalp source sites connected by color to their simulated waveforms.
-
-## Scope
-
-All calculations run in the browser. The demo uses four synthetic source traces and four sensor channels. ICA components have arbitrary order and sign; this compact visualization is for teaching, not clinical EEG processing.
+The interactive stages and calculations are in `app_ica_demo.py`; numerical helpers are in `ica_eeg_pipeline_demo.py`.
