@@ -2,10 +2,15 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
     "api/index.py": {
-      "maxDuration": 300
+      "maxDuration": 300,
+      "excludeFiles": "{**/tests/**,**/pyarrow/include/**,**/pydeck/nbextension/**,**/altair/datasets/**,**/plotly/labextension/**,**/__pycache__/**,**/*.pyc}",
+      "includeFiles": "{app_ica_demo.py,ica_demo_core.py}"
     }
   },
   "rewrites": [
-    { "source": "/(.*)", "destination": "/api/index" }
+    {
+      "source": "/(.*)",
+      "destination": "/api/index"
+    }
   ]
 }

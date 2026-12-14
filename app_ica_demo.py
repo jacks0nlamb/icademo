@@ -28,7 +28,7 @@ NAMES=core.NAMES
 COLORS=["#4A4E8A","#2E6F95","#A45A2A","#54806B"]
 BASE_MIX=np.array([[1,.42,.62,.12],[.35,1,.58,.30],[.72,.20,1,.55],[.15,.63,.38,1.]])
 FS=250
-if "stage" not in st.session_state: st.session_state.stage=0
+if "stage" not in st.session_state: st.session_state.stage=-1
 if "demo" not in st.session_state: st.session_state.demo={}
 d=st.session_state.demo
 
@@ -58,10 +58,10 @@ def plot_stack(t,data,names,title,colors=None,height=300,scales=None):
     return fig
 
 
-def before_after(t,before,after,names,title_before="Before",title_after="After",colors=None,height=300,scales=None,names_after=None):
+def before_after(t,before,after,names,title_before="Before",title_after="After",colors=None,height=300,scales=None,names_after=None,colors_after=None):
     a,b=st.columns(2,gap="small")
     with a:st.plotly_chart(plot_stack(t,before,names,title_before,colors,height,scales),width="stretch",config={"displayModeBar":False})
-    with b:st.plotly_chart(plot_stack(t,after,names_after or names,title_after,colors,height,scales),width="stretch",config={"displayModeBar":False})
+    with b:st.plotly_chart(plot_stack(t,after,names_after or names,title_after,colors_after or colors,height,scales),width="stretch",config={"displayModeBar":False})
 
 
 def cap_source_figure(t, sources=None):
@@ -122,19 +122,29 @@ def init_model(z,algo,seed=37):
     rng=np.random.default_rng(seed);n=z.shape[0]
     w=core.symmetric_decorrelation(rng.normal(size=(n,n)) if algo=="FastICA" else np.eye(n)+.08*rng.normal(size=(n,n)))
     y=w@z
-    return {"algorithm":algo,"W":w,"iteration":0,"history":[objective(y,algo)],"previous":y.copy(),"current":y.copy(),"deltas":[]}
+    return {"algorithm":algo,"W":w,"iteration":0,"history":[objective(y,algo)],"previous":y.copy(),"current":y.copy(),"deltas":[],"convergence_streak":0,"converged":False,"limit_reached":False,"solver_version":2}
 
 
 def update_model(m,z,lr):
+    if m.get("converged",False):return
     w=m["W"];algo=m["algorithm"];y=w@z;old=y.copy();n,ns=y.shape
     if algo=="FastICA":
         g=np.tanh(y);gp=1-g*g;new=(g@z.T)/ns-np.diag(gp.mean(axis=1))@w
         new=core.symmetric_decorrelation(new);delta=float(np.max(np.abs(np.abs(np.diag(new@w.T))-1)))
     else:
-        score=np.eye(n)+(np.tanh(y)@y.T)/ns;eta=lr/(1+m["iteration"]/180)
-        new=core.symmetric_decorrelation(w+eta*(score@w));delta=float(np.linalg.norm(new-w)/np.sqrt(w.size))
+        centered=y-y.mean(axis=1,keepdims=True)
+        kurt=np.mean(centered**4,axis=1)/(np.mean(centered**2,axis=1)**2+1e-12)-3
+        signs=np.where(kurt>=0,1.0,-1.0)
+        score=np.eye(n)-(signs[:,None]*(np.tanh(y)@y.T))/ns
+        residual=float(np.linalg.norm((score-score.T)/2.0)/np.sqrt(w.size))
+        new=core.symmetric_decorrelation(w+lr*(score@w));delta=float(np.linalg.norm(new-w)/np.sqrt(w.size))
     m["W"]=new;m["iteration"]+=1;m["previous"]=old;m["current"]=new@z
     m["history"].append(objective(m["current"],algo));m["deltas"].append(delta)
+    if algo=="Infomax":
+        m["residual"]=residual
+        m["convergence_streak"]=m.get("convergence_streak",0)+1 if residual<1e-7 else 0
+        m["converged"]=m["convergence_streak"]>=20
+        m["limit_reached"]=False
 
 
 def correlations(y,s):
@@ -155,8 +165,8 @@ def nav():
     labels=["1 · Sources","2 · Mix","3 · Filter","4 · Whiten","5 · ICA","6 · Identify","7 · Output"]
     bar=st.columns([1,3,1],gap="small")
     with bar[0]:
-        if st.button("← Previous page",disabled=st.session_state.stage==0,width="stretch",key="nav_back"):
-            st.session_state.stage=max(st.session_state.stage-1,0);st.rerun()
+        if st.button("← Previous page",width="stretch",key="nav_back"):
+            st.session_state.stage=max(st.session_state.stage-1,-1);st.rerun()
     with bar[1]:
         st.markdown(f"**{st.session_state.stage+1} / 7 · {STAGES[st.session_state.stage]}**")
     with bar[2]:
@@ -169,7 +179,17 @@ def nav():
                 st.session_state.stage=i;st.rerun()
 
 
-st.session_state.stage=min(max(st.session_state.stage,0),6)
+st.session_state.stage=min(max(st.session_state.stage,-1),6)
+if st.session_state.stage==-1:
+    st.markdown('''<div style="text-align:center;padding:22vh 0 2rem">
+      <h1 style="font-size:clamp(3rem,8vw,6rem);font-weight:700;color:#263849">ICA demo</h1>
+      <p style="font-size:1rem;color:#687a99;margin-top:.8rem!important">by @manni</p>
+    </div>''',unsafe_allow_html=True)
+    _,start,_=st.columns([2,1,2])
+    with start:
+        if st.button("Start demo →",type="primary",width="stretch",key="start_demo"):
+            st.session_state.stage=0;st.rerun()
+    st.stop()
 nav();step=st.session_state.stage
 d=st.session_state.demo
 
@@ -246,16 +266,14 @@ elif step==2:
             high=st.slider("Low-pass · Hz",20,100,80,5,key="f_high")
             notch=st.toggle("50 Hz notch",True,key="f_notch")
             run=st.button("▶ Run preprocessing",type="primary",width="stretch")
-            st.caption("Smooth frequency-domain response · zero phase")
+            st.caption("Butterworth · zero phase")
         if run:
             if high<=low:st.error("Upper cutoff must be higher than lower cutoff.")
             else:
                 x=d["mixed"]["x"];x=x-x.mean(1,keepdims=True)
-                sos=signal.butter(4,[low,high],btype="bandpass",fs=FS,output="sos")
-                xf=signal.sosfiltfilt(sos,x,axis=1)
+                sos=signal.butter(4,[low,high],btype="bandpass",fs=FS,output="sos");xf=signal.sosfiltfilt(sos,x,axis=1)
                 if notch:
-                    b,a=signal.iirnotch(50,30,fs=FS)
-                    xf=signal.filtfilt(b,a,xf,axis=1)
+                    b,a=signal.iirnotch(50,30,fs=FS);xf=signal.filtfilt(b,a,xf,axis=1)
                 d["filtered"]={"x":xf,"low":low,"high":high,"notch":notch};clear_after("filtered")
                 st.rerun()
         with view:
@@ -302,8 +320,11 @@ elif step==4:
         with controls:
             st.subheader("ICA update")
             algo=st.radio("Method",["FastICA","Infomax"],horizontal=True,key="ica_method")
-            lr=st.number_input("Infomax η",.0005,.1,.012,.001,format="%.4f",key="ica_eta")
+            lr=st.number_input("Infomax η",.001,.1,.08,.005,format="%.3f",key="infomax_eta_extended")
             model=d.get("ica")
+            if model and model["algorithm"]=="Infomax" and model.get("solver_version")!=2:
+                d.pop("ica",None);clear_after("whitened");model=None
+                st.info("Infomax solver updated. Initialize W again to start the corrected algorithm.")
             if model and model["algorithm"]!=algo:st.warning("Reinitialize after changing method.")
             if st.button("⟳ Initialize W",width="stretch"):
                 d["ica"]=init_model(d["whitened"]["z"],algo);clear_after("ica");st.rerun()
@@ -317,8 +338,27 @@ elif step==4:
                     if st.button("▶▶ Ten",width="stretch"):
                         for _ in range(10):update_model(model,d["whitened"]["z"],lr)
                         clear_after("ica");st.rerun()
-                st.metric("Update",model["iteration"])
+                if algo=="Infomax":
+                    if st.button("⏩ Run to convergence",width="stretch",disabled=model.get("converged",False)):
+                        for _ in range(5000):
+                            update_model(model,d["whitened"]["z"],lr)
+                            if model["converged"]:break
+                        model["limit_reached"]=not model["converged"]
+                        clear_after("ica");st.rerun()
+                st.metric("Updates" if model.get("converged") else "Update",model["iteration"])
                 if model["deltas"]:st.caption(f"ΔW this run: {model['deltas'][-1]:.4g}")
+                if algo=="Infomax":
+                    if "residual" in model:st.caption(f"Gradient residual (independent of η): {model['residual']:.3g}")
+                    if model.get("converged"):
+                        st.success(f"Stationary after {model['iteration']} updates (gradient residual < 1e−7 for 20 updates).")
+                    elif model.get("limit_reached"):
+                        st.warning("Iteration limit reached; convergence was not established. Check the gradient residual and component diagnostics.")
+                    else:
+                        st.caption("Extended Infomax handles sub- and super-Gaussian components. ‘Run to convergence’ runs at most 5,000 updates per click.")
+                    if model.get("converged"):
+                        validation=correlations(model["current"],d["sources"]["s"])
+                        rows,cols=core.linear_sum_assignment(-np.abs(validation))
+                        st.caption(f"Known-source validation (simulation only): weakest matched |r| = {np.min(np.abs(validation[rows,cols])):.3f}.")
             else:st.caption("Initialize W to start.")
         with view:
             st.subheader("Components before → after this update")
@@ -328,13 +368,20 @@ elif step==4:
                 sc=np.std(before,axis=1)+1e-12
                 before_after(t,before,after,[f"IC{i+1}" for i in range(len(after))],"Before update","After update",COLORS,270,sc)
                 hist=model["history"];fig=go.Figure(go.Scatter(x=np.arange(len(hist)),y=hist,mode="lines+markers",line=dict(color="#A45A2A",width=2),marker=dict(size=5)))
-                fig.update_layout(template="plotly_white",height=150,title=dict(text=f"{algo} objective · update 0 → {model['iteration']}",font=dict(size=12),x=.02),margin=dict(l=38,r=10,t=32,b=25),showlegend=False)
-                fig.update_xaxes(title="Update",title_font=dict(size=9),tickfont=dict(size=8));fig.update_yaxes(title="Objective",title_font=dict(size=9),tickfont=dict(size=8))
+                fig.update_layout(template="plotly_white",height=150,title=dict(text=f"{algo} contrast monitor · update 0 → {model['iteration']}",font=dict(size=12),x=.02),margin=dict(l=38,r=10,t=32,b=25),showlegend=False)
+                fig.update_xaxes(title="Update",title_font=dict(size=9),tickfont=dict(size=8));fig.update_yaxes(title="Contrast",title_font=dict(size=9),tickfont=dict(size=8))
                 st.plotly_chart(fig,width="stretch",config={"displayModeBar":False})
+                if algo=="Infomax":
+                    with st.expander("Synthetic separation check (known sources)"):
+                        corr=correlations(model["current"],d["sources"]["s"])
+                        rows,cols=core.linear_sum_assignment(-np.abs(corr))
+                        scores=np.abs(corr[rows,cols])
+                        st.write("Best absolute IC-to-source correlations; this validation is available only because this demo generated the hidden sources.")
+                        st.dataframe({"Independent component":[f"IC {int(i)+1}" for i in rows],"Matched source":[core.NAMES[int(j)] for j in cols],"|r|":np.round(scores,3)},hide_index=True)
                 with st.expander("Current W and update equation"):
                     st.dataframe(np.round(model["W"],4),hide_index=True)
                     st.latex(r"w^+=E[z\\tanh(w^Tz)]-E[1-\\tanh^2(w^Tz)]w")
-                    st.latex(r"W^+=W+\\eta[I+\\tanh(Y)Y^T/N]W")
+                    st.latex(r"W^+=\operatorname{decorrelate}\!\left(W+\eta[I-D\tanh(Y)Y^T/N]W\right),\quad D_{ii}=\operatorname{sign}(\operatorname{kurtosis}(y_i))")
             else:
                 st.caption("Input from the previous step · whitened signals. Initialize W to populate the ICA output.")
                 z=d["whitened"]["z"];blank=np.zeros_like(z)
@@ -373,18 +420,21 @@ elif step==5:
             if "labels" in d:
                 lab=d["labels"];corr=lab["correlation"];raw_y=lab["raw_y"]
                 display,_,order=core.match_components(raw_y,s)
-                before_after(t,raw_y,display,[f"IC{i+1}" for i in range(len(raw_y))],"Before · raw ICA order","After · matched for display",COLORS,250,
-                    np.std(raw_y,axis=1)+1e-12,["Brain α","Brain θ","Eye blink","Muscle burst"][:len(display)])
+                source_for_ic=np.full(raw_y.shape[0],-1,dtype=int)
+                for source_index,raw_index in enumerate(order):source_for_ic[int(raw_index)]=source_index
+                raw_colors=[COLORS[int(source_for_ic[i])] for i in range(raw_y.shape[0])]
+                before_after(t,raw_y,display,[f"IC{i+1}" for i in range(len(raw_y))],"Before · raw ICA order","After · matched for display",raw_colors,250,
+                    np.std(raw_y,axis=1)+1e-12,["Brain α","Brain θ","Eye blink","Muscle burst"][:len(display)],COLORS)
                 j=int(np.argmax(np.abs(corr[pick])));score=abs(corr[pick,j])
-                st.caption(f"IC {pick+1} simulation hint: {NAMES[j]} · |r|={score:.2f} · remove selection is manual.")
+                st.caption(f"IC {pick+1} simulation hint: {NAMES[j]} · |r|={score:.2f} · color identifies this matched source; remove selection is manual.")
                 aa,bb=st.columns(2)
                 with aa:
-                    fig=go.Figure(go.Bar(x=[f"Ch {i+1}" for i in range(4)],y=lab["A"][:,pick],marker_color=COLORS[pick%4]))
+                    fig=go.Figure(go.Bar(x=[f"Ch {i+1}" for i in range(4)],y=lab["A"][:,pick],marker_color=raw_colors[pick]))
                     fig.update_layout(template="plotly_white",height=180,title=dict(text="Sensor projection",font=dict(size=12),x=.02),margin=dict(l=25,r=5,t=28,b=22),showlegend=False)
                     st.plotly_chart(fig,width="stretch",config={"displayModeBar":False})
                 with bb:
                     f,power=signal.welch(lab["y"][pick],fs=FS,nperseg=min(512,lab["y"].shape[1]))
-                    fig=go.Figure(go.Scatter(x=f,y=10*np.log10(power+1e-15),mode="lines",line=dict(color=COLORS[pick%4],width=1.6)))
+                    fig=go.Figure(go.Scatter(x=f,y=10*np.log10(power+1e-15),mode="lines",line=dict(color=raw_colors[pick],width=1.6)))
                     fig.update_layout(template="plotly_white",height=180,title=dict(text="Power spectrum",font=dict(size=12),x=.02),margin=dict(l=30,r=5,t=28,b=22),showlegend=False)
                     fig.update_xaxes(range=[0,100],title="Hz",title_font=dict(size=9));fig.update_yaxes(title="dB",title_font=dict(size=9))
                     st.plotly_chart(fig,width="stretch",config={"displayModeBar":False})
